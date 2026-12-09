@@ -6,7 +6,7 @@
 pubspec.yaml; android/app/build.gradle.kts; android/app/src/main/AndroidManifest.xml; README.md. Le feature dichiarate sono una classificazione preliminare; analizzare dipendenze native/transitive e merged manifest prima di rispondere a Play Data Safety.
 
 ## Rischi e obblighi specifici
-- [ ] BLOCKER API: Gradle targetSdk=35: dal requisito Play smartphone 2026 serve verificare/migrare almeno API 36 sul candidate finale.
+- [ ] Gradle aggiornato in questa PR da targetSdk=35 a targetSdk=36 (compileSdk già 36). Prima di Play serve QA Android 16 sul candidate, verifica manifest merged, edge-to-edge e notifiche; **source change ≠ build certificata**.
 - [ ] MapLibre e servizi esterni (routing, geocoding e meteo): inventariare coordinate inviate, IP, termini/attribuzioni commerciali, chiavi e caching.
 - [ ] Dati veicolo, documenti, OCR e geolocalizzazione: inventario categorie, conservazione, backup, cancellazione e permessi runtime.
 - [ ] Il core non richiede account; monetizzazione Pro e Billing rimangono pianificati, non dichiarare IAP/Ads attivi.
