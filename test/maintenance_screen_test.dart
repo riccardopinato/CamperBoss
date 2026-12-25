@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:camperboss/core/services/reminder_coordinator.dart';
 import 'package:camperboss/data/models/finance_models.dart';
 import 'package:camperboss/data/models/vehicle_document.dart';
@@ -8,10 +5,11 @@ import 'package:camperboss/data/models/maintenance_record.dart';
 import 'package:camperboss/data/repositories/local_maintenance_repository.dart';
 import 'package:camperboss/features/maintenance/presentation/maintenance_screen.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'test_localization.dart';
 
 class FakeMaintenanceRepository implements MaintenanceRepository {
   final records = <MaintenanceRecord>[];
@@ -204,21 +202,44 @@ void main() {
     expect(repository.records.single, same(original));
     expect(reminders.syncedMaintenance, isEmpty);
   });
-}
+  for (final width in <double>[320, 360]) {
+    for (final scale in <double>[1.5, 2.0]) {
+      testWidgets('maintenance metrics render at ${width.toInt()}dp and ${scale}x text',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 800);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final repository = FakeMaintenanceRepository();
+        final reminders = FakeReminderSyncService();
+        await pumpLocalizedHome(
+          tester,
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+              child: Scaffold(
+                body: MaintenanceScreen(repository: repository, reminderService: reminders),
+              ),
+            ),
+          ),
+        );
+        final screen = find.byType(MaintenanceScreen);
+        expect(screen, findsOneWidget);
+        final screenContext = tester.element(screen);
+        expect('maintenance_history'.tr(context: screenContext), 'History');
+        expect(MediaQuery.textScalerOf(screenContext).scale(10), 10 * scale);
+        final history = find.descendant(
+          of: find.byType(ListView), matching: find.byType(Scrollable),
+        ).first;
+        await tester.scrollUntilVisible(find.text('Costs'), 100, scrollable: history);
+        await tester.pumpAndSettle();
+        expect(find.text('Costs'), findsOneWidget);
+        expect(tester.takeException(), isNull,
+            reason: 'Translated metric cards must not overflow at large font scale.');
+      });
+    }
+  }
 
-// Reuse the production English translations, but eliminate asset-channel I/O
-// during the widget test's simulated async clock.
-class _FixtureTranslations extends AssetLoader {
-  _FixtureTranslations()
-      : _translations = jsonDecode(
-          File('assets/translations/en.json').readAsStringSync(),
-        ) as Map<String, dynamic>;
-
-  final Map<String, dynamic> _translations;
-
-  @override
-  Future<Map<String, dynamic>?> load(String path, Locale locale) =>
-      SynchronousFuture<Map<String, dynamic>?>(_translations);
 }
 
 Future<void> _openExistingService(
@@ -226,32 +247,23 @@ Future<void> _openExistingService(
   FakeMaintenanceRepository repository,
   FakeReminderSyncService reminders,
 ) async {
-  await tester.pumpWidget(
-    EasyLocalization(
-      supportedLocales: const [Locale('en')],
-      path: 'assets/translations',
-      assetLoader: _FixtureTranslations(),
-      saveLocale: false,
-      fallbackLocale: const Locale('en'),
-      startLocale: const Locale('en'),
-      child: Builder(
-        builder: (context) => MaterialApp(
-          locale: context.locale,
-          supportedLocales: context.supportedLocales,
-          localizationsDelegates: context.localizationDelegates,
-          home: Scaffold(
-            body: MaintenanceScreen(
-              repository: repository,
-              reminderService: reminders,
-            ),
-          ),
-        ),
+  // Match the existing green CamperBoss widget harness. Its completed
+  // Future plus extra pump publishes the real asset before interaction.
+  await pumpLocalizedHome(
+    tester,
+    home: Scaffold(
+      body: MaintenanceScreen(
+        repository: repository,
+        reminderService: reminders,
       ),
     ),
   );
-  await tester.pumpAndSettle();
   expect(find.byType(MaintenanceScreen), findsOneWidget,
       reason: 'The localization fixture must render the maintenance screen.');
+  final screenContext = tester.element(find.byType(MaintenanceScreen));
+  expect('maintenance_add'.tr(context: screenContext), 'Add service',
+      reason: 'English production strings must be loaded before taps.');
+  expect('maintenance_history'.tr(context: screenContext), 'History');
   expect(find.byType(ListView), findsOneWidget);
   final edit = find.byIcon(Icons.edit_outlined);
   // The history is a lazy ListView; target its outer scrollable.
@@ -263,4 +275,5 @@ Future<void> _openExistingService(
   expect(edit, findsOneWidget);
   await tester.tap(edit);
   await tester.pumpAndSettle();
+  expect(find.text('Save'), findsOneWidget);
 }
