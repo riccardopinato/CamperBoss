@@ -26,6 +26,7 @@ already exists.
 | Document scan/OCR | Google ML Kit Flutter packages | DEPENDENCY | PACKAGE | No ML Kit source copied into repository. |
 | Code review automation | CodeRabbit | TOOL CONFIG | CANDIDATE INTEGRATION | Project config is not promoted to Golden until verified on real PR reviews. |
 | Android delivery | Fastlane | TOOL CONFIG | CANDIDATE INTEGRATION | Build-once lane uploads an already-built AAB; no Fastlane source vendored. |
+| Maintenance due date | App-Factory-Core `GOLDEN_CIVIL_DATE_RECURRENCE_ENGINE_v1`, reference `ce3d0c743a0b2cee3ac26fbc72023e479b178837` / `reference_engines/lib/src/civil_date.dart` (blob `bc85a8848dc563ea148ec979f05b1a7bc72816e3`) | ADAPT / owner-internal | COPY-READY source, independent consumer candidate | `lib/core/utils/civil_month_interval.dart` adapts its bounded Gregorian day-of-month clamp contract to arbitrary positive intervals without sequential clamping drift; actual maintenance editor preserves saved/manual due dates and reminder synchronization. No runtime package or unrelated recurrence rules imported. Consumer evidence requires exact-source CI exercising `test/civil_month_interval_test.dart` and `test/maintenance_screen_test.dart`; physical scheduling and generalized Golden certification remain separate. |
 
 ## Rules
 

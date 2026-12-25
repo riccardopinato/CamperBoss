@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'test_localization.dart';
+
 class FakeMaintenanceRepository implements MaintenanceRepository {
   final records = <MaintenanceRecord>[];
 
@@ -139,4 +141,139 @@ void main() {
     expect(find.text('Committed service'), findsOneWidget);
   });
 
+  for (final existingDueDate in <DateTime?>[null, DateTime(2027, 3, 3)]) {
+    testWidgets(
+      existingDueDate == null
+          ? 'saved service due date clamps Jan 31 and syncs the same date'
+          : 'editing retains a previously saved due date and reminder date',
+      (tester) async {
+        final repository = FakeMaintenanceRepository()
+          ..records.add(
+            MaintenanceRecord(
+              id: 42,
+              category: 'Oil',
+              title: 'Oil service',
+              date: DateTime(2027, 1, 31),
+              mileage: 24000,
+              intervalMonths: 1,
+              nextDueDate: existingDueDate,
+            ),
+          );
+        final reminders = FakeReminderSyncService();
+        await _openExistingService(tester, repository, reminders);
+
+        await tester.ensureVisible(find.text('Save'));
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+
+        final expected = existingDueDate ?? DateTime(2027, 2, 28);
+        final saved = repository.records.single;
+        expect(saved.id, 42);
+        expect(saved.date, DateTime(2027, 1, 31));
+        expect(saved.intervalMonths, 1);
+        expect(saved.nextDueDate, expected);
+        expect(reminders.syncedMaintenance.single.nextDueDate, expected);
+      },
+    );
+  }
+
+  testWidgets('out-of-range inferred interval does not save or sync reminders',
+      (tester) async {
+    final original = MaintenanceRecord(
+      id: 42,
+      category: 'Oil',
+      title: 'Oil service',
+      date: DateTime(2027, 1, 31),
+      mileage: 24000,
+      intervalMonths: 1,
+    );
+    final repository = FakeMaintenanceRepository()..records.add(original);
+    final reminders = FakeReminderSyncService();
+    await _openExistingService(tester, repository, reminders);
+
+    final interval = find.byType(TextField).at(4);
+    await tester.ensureVisible(interval);
+    await tester.enterText(interval, '1000000');
+    await tester.ensureVisible(find.text('Save'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Enter a valid number.'), findsOneWidget);
+    expect(repository.records.single, same(original));
+    expect(reminders.syncedMaintenance, isEmpty);
+  });
+  for (final width in <double>[320, 360]) {
+    for (final scale in <double>[1.5, 2.0]) {
+      testWidgets('maintenance metrics render at ${width.toInt()}dp and ${scale}x text',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 800);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final repository = FakeMaintenanceRepository();
+        final reminders = FakeReminderSyncService();
+        await pumpLocalizedHome(
+          tester,
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+              child: Scaffold(
+                body: MaintenanceScreen(repository: repository, reminderService: reminders),
+              ),
+            ),
+          ),
+        );
+        final screen = find.byType(MaintenanceScreen);
+        expect(screen, findsOneWidget);
+        final screenContext = tester.element(screen);
+        expect('maintenance_history'.tr(context: screenContext), 'History');
+        expect(MediaQuery.textScalerOf(screenContext).scale(10), 10 * scale);
+        final history = find.descendant(
+          of: find.byType(ListView), matching: find.byType(Scrollable),
+        ).first;
+        await tester.scrollUntilVisible(find.text('Costs'), 100, scrollable: history);
+        await tester.pumpAndSettle();
+        expect(find.text('Costs'), findsOneWidget);
+        expect(tester.takeException(), isNull,
+            reason: 'Translated metric cards must not overflow at large font scale.');
+      });
+    }
+  }
+
+}
+
+Future<void> _openExistingService(
+  WidgetTester tester,
+  FakeMaintenanceRepository repository,
+  FakeReminderSyncService reminders,
+) async {
+  // Match the existing green CamperBoss widget harness. Its completed
+  // Future plus extra pump publishes the real asset before interaction.
+  await pumpLocalizedHome(
+    tester,
+    home: Scaffold(
+      body: MaintenanceScreen(
+        repository: repository,
+        reminderService: reminders,
+      ),
+    ),
+  );
+  expect(find.byType(MaintenanceScreen), findsOneWidget,
+      reason: 'The localization fixture must render the maintenance screen.');
+  final screenContext = tester.element(find.byType(MaintenanceScreen));
+  expect('maintenance_add'.tr(context: screenContext), 'Add service',
+      reason: 'English production strings must be loaded before taps.');
+  expect('maintenance_history'.tr(context: screenContext), 'History');
+  expect(find.byType(ListView), findsOneWidget);
+  final edit = find.byIcon(Icons.edit_outlined);
+  // The history is a lazy ListView; target its outer scrollable.
+  final history = find.descendant(
+    of: find.byType(ListView),
+    matching: find.byType(Scrollable),
+  ).first;
+  await tester.scrollUntilVisible(edit, 150, scrollable: history);
+  expect(edit, findsOneWidget);
+  await tester.tap(edit);
+  await tester.pumpAndSettle();
+  expect(find.text('Save'), findsOneWidget);
 }
