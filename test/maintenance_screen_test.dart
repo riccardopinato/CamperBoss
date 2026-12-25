@@ -230,7 +230,14 @@ Future<void> _openExistingService(
   );
   await tester.pumpAndSettle();
   final edit = find.byIcon(Icons.edit_outlined);
-  await tester.ensureVisible(edit);
+  // The history is a lazy ListView: scroll its own viewport until the
+  // record's edit control is built, before trying to interact with it.
+  final history = find.descendant(
+    of: find.byType(ListView),
+    matching: find.byType(Scrollable),
+  ).first;
+  await tester.scrollUntilVisible(edit, 150, scrollable: history);
+  expect(edit, findsOneWidget);
   await tester.tap(edit);
   await tester.pumpAndSettle();
 }
