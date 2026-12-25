@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:camperboss/core/services/reminder_coordinator.dart';
 import 'package:camperboss/data/models/finance_models.dart';
 import 'package:camperboss/data/models/vehicle_document.dart';
@@ -5,6 +8,7 @@ import 'package:camperboss/data/models/maintenance_record.dart';
 import 'package:camperboss/data/repositories/local_maintenance_repository.dart';
 import 'package:camperboss/features/maintenance/presentation/maintenance_screen.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -202,6 +206,21 @@ void main() {
   });
 }
 
+// Reuse the production English translations, but eliminate asset-channel I/O
+// during the widget test's simulated async clock.
+class _FixtureTranslations extends AssetLoader {
+  _FixtureTranslations()
+      : _translations = jsonDecode(
+          File('assets/translations/en.json').readAsStringSync(),
+        ) as Map<String, dynamic>;
+
+  final Map<String, dynamic> _translations;
+
+  @override
+  Future<Map<String, dynamic>?> load(String path, Locale locale) =>
+      SynchronousFuture<Map<String, dynamic>?>(_translations);
+}
+
 Future<void> _openExistingService(
   WidgetTester tester,
   FakeMaintenanceRepository repository,
@@ -211,6 +230,8 @@ Future<void> _openExistingService(
     EasyLocalization(
       supportedLocales: const [Locale('en')],
       path: 'assets/translations',
+      assetLoader: _FixtureTranslations(),
+      saveLocale: false,
       fallbackLocale: const Locale('en'),
       startLocale: const Locale('en'),
       child: Builder(
@@ -229,9 +250,11 @@ Future<void> _openExistingService(
     ),
   );
   await tester.pumpAndSettle();
+  expect(find.byType(MaintenanceScreen), findsOneWidget,
+      reason: 'The localization fixture must render the maintenance screen.');
+  expect(find.byType(ListView), findsOneWidget);
   final edit = find.byIcon(Icons.edit_outlined);
-  // The history is a lazy ListView: scroll its own viewport until the
-  // record's edit control is built, before trying to interact with it.
+  // The history is a lazy ListView; target its outer scrollable.
   final history = find.descendant(
     of: find.byType(ListView),
     matching: find.byType(Scrollable),
