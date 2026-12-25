@@ -205,38 +205,53 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final summaryTiles = <Widget>[
+      MetricTile(
+        icon: Icons.build_circle_outlined,
+        label: 'maintenance_records'.tr(),
+        value: _records.length.toString(),
+        detail: 'maintenance_history'.tr(),
+      ),
+      MetricTile(
+        icon: Icons.event_busy_outlined,
+        label: 'maintenance_due_soon'.tr(),
+        value: _dueSoonCount.toString(),
+        detail: 'maintenance_due_window'.tr(),
+      ),
+      MetricTile(
+        icon: Icons.payments_outlined,
+        label: 'maintenance_spend'.tr(),
+        value: _totalCost.toStringAsFixed(0),
+        detail: 'maintenance_spend_detail'.tr(),
+      ),
+    ];
     return ScreenScaffold(
       title: 'maintenance_title'.tr(),
       subtitle: 'maintenance_subtitle'.tr(),
       children: [
-        GridView.extent(
-          maxCrossAxisExtent: 190,
-          childAspectRatio: 1.05,
-          crossAxisSpacing: 10,
-          mainAxisSpacing: 10,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          children: [
-            MetricTile(
-              icon: Icons.build_circle_outlined,
-              label: 'maintenance_records'.tr(),
-              value: _records.length.toString(),
-              detail: 'maintenance_history'.tr(),
-            ),
-            MetricTile(
-              icon: Icons.event_busy_outlined,
-              label: 'maintenance_due_soon'.tr(),
-              value: _dueSoonCount.toString(),
-              detail: 'maintenance_due_window'.tr(),
-            ),
-            MetricTile(
-              icon: Icons.payments_outlined,
-              label: 'maintenance_spend'.tr(),
-              value: _totalCost.toStringAsFixed(0),
-              detail: 'maintenance_spend_detail'.tr(),
-            ),
-          ],
-        ),
+        LayoutBuilder(builder: (context, constraints) {
+          final scale = MediaQuery.textScalerOf(context).scale(1);
+          if (constraints.maxWidth < 300 || scale >= 1.5) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < summaryTiles.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 10),
+                  summaryTiles[i],
+                ],
+              ],
+            );
+          }
+          return GridView.extent(
+            maxCrossAxisExtent: 190,
+            childAspectRatio: 1.05,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            children: summaryTiles,
+          );
+        }),
         const SizedBox(height: 16),
         Row(
           children: [
