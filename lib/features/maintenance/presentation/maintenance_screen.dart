@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../../../core/services/document_storage_service.dart';
 import '../../../core/services/app_system_services.dart';
 import '../../../core/services/reminder_coordinator.dart';
+import '../../../core/utils/civil_month_interval.dart';
 import '../../../core/utils/locale_number_parser.dart';
 import '../../../data/models/maintenance_record.dart';
 import '../../../data/models/vehicle_profile.dart';
@@ -584,11 +585,14 @@ class _MaintenanceEditorState extends State<_MaintenanceEditor> {
     return _nonNegative(value);
   }
 
-  String? _optionalPositiveInt(String? value) {
+  String? _optionalCivilMonthInterval(String? value) {
     if (value == null || value.trim().isEmpty) return null;
     final parsed = int.tryParse(value.trim());
     if (parsed == null) return 'form_number_invalid'.tr();
     if (parsed <= 0) return 'form_number_positive'.tr();
+    if (_nextDueDate == null && addCivilMonthsClamped(_date, parsed) == null) {
+      return 'form_number_invalid'.tr();
+    }
     return null;
   }
 
@@ -596,6 +600,13 @@ class _MaintenanceEditorState extends State<_MaintenanceEditor> {
     if (_isSaving || !_formKey.currentState!.validate()) return;
     final mileage = parseLocaleDouble(_mileageController.text)!;
     final intervalMonths = int.tryParse(_intervalMonthsController.text.trim());
+    // Explicit and previously saved due dates take precedence. Compute a new
+    // inferred civil date before copying any attachments or persisting a record.
+    final nextDueDate = _nextDueDate ??
+        (intervalMonths == null
+            ? null
+            : addCivilMonthsClamped(_date, intervalMonths));
+    if (intervalMonths != null && nextDueDate == null) return;
     final intervalKm = parseLocaleDouble(_intervalKmController.text);
     final nextDueKm = parseLocaleDouble(_nextDueKmController.text) ??
         (intervalKm == null ? null : mileage + intervalKm);
@@ -632,14 +643,7 @@ class _MaintenanceEditorState extends State<_MaintenanceEditor> {
           notes: notes.isEmpty ? null : notes,
           intervalMonths: intervalMonths,
           intervalKilometers: intervalKm,
-          nextDueDate: _nextDueDate ??
-              (intervalMonths == null
-                  ? null
-                  : DateTime(
-                      _date.year,
-                      _date.month + intervalMonths,
-                      _date.day,
-                    )),
+          nextDueDate: nextDueDate,
           nextDueMileage: nextDueKm,
           attachmentPaths: [..._attachmentPaths, ...copied],
           createdAt: widget.record?.createdAt ?? DateTime.now(),
@@ -754,7 +758,7 @@ class _MaintenanceEditorState extends State<_MaintenanceEditor> {
               TextFormField(
                 controller: _intervalMonthsController,
                 keyboardType: TextInputType.number,
-                validator: _optionalPositiveInt,
+                validator: _optionalCivilMonthInterval,
                 decoration:
                     InputDecoration(labelText: 'maintenance_interval_months'.tr()),
               ),

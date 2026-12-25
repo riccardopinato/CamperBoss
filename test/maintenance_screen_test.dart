@@ -139,4 +139,98 @@ void main() {
     expect(find.text('Committed service'), findsOneWidget);
   });
 
+  for (final existingDueDate in <DateTime?>[null, DateTime(2027, 3, 3)]) {
+    testWidgets(
+      existingDueDate == null
+          ? 'saved service due date clamps Jan 31 and syncs the same date'
+          : 'editing retains a previously saved due date and reminder date',
+      (tester) async {
+        final repository = FakeMaintenanceRepository()
+          ..records.add(
+            MaintenanceRecord(
+              id: 42,
+              category: 'Oil',
+              title: 'Oil service',
+              date: DateTime(2027, 1, 31),
+              mileage: 24000,
+              intervalMonths: 1,
+              nextDueDate: existingDueDate,
+            ),
+          );
+        final reminders = FakeReminderSyncService();
+        await _openExistingService(tester, repository, reminders);
+
+        await tester.ensureVisible(find.text('Save'));
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+
+        final expected = existingDueDate ?? DateTime(2027, 2, 28);
+        final saved = repository.records.single;
+        expect(saved.id, 42);
+        expect(saved.date, DateTime(2027, 1, 31));
+        expect(saved.intervalMonths, 1);
+        expect(saved.nextDueDate, expected);
+        expect(reminders.syncedMaintenance.single.nextDueDate, expected);
+      },
+    );
+  }
+
+  testWidgets('out-of-range inferred interval does not save or sync reminders',
+      (tester) async {
+    final original = MaintenanceRecord(
+      id: 42,
+      category: 'Oil',
+      title: 'Oil service',
+      date: DateTime(2027, 1, 31),
+      mileage: 24000,
+      intervalMonths: 1,
+    );
+    final repository = FakeMaintenanceRepository()..records.add(original);
+    final reminders = FakeReminderSyncService();
+    await _openExistingService(tester, repository, reminders);
+
+    final interval = find.byType(TextField).at(4);
+    await tester.ensureVisible(interval);
+    await tester.enterText(interval, '1000000');
+    await tester.ensureVisible(find.text('Save'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Enter a valid number.'), findsOneWidget);
+    expect(repository.records.single, same(original));
+    expect(reminders.syncedMaintenance, isEmpty);
+  });
+}
+
+Future<void> _openExistingService(
+  WidgetTester tester,
+  FakeMaintenanceRepository repository,
+  FakeReminderSyncService reminders,
+) async {
+  await tester.pumpWidget(
+    EasyLocalization(
+      supportedLocales: const [Locale('en')],
+      path: 'assets/translations',
+      fallbackLocale: const Locale('en'),
+      startLocale: const Locale('en'),
+      child: Builder(
+        builder: (context) => MaterialApp(
+          locale: context.locale,
+          supportedLocales: context.supportedLocales,
+          localizationsDelegates: context.localizationDelegates,
+          home: Scaffold(
+            body: MaintenanceScreen(
+              repository: repository,
+              reminderService: reminders,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  final edit = find.byIcon(Icons.edit_outlined);
+  await tester.ensureVisible(edit);
+  await tester.tap(edit);
+  await tester.pumpAndSettle();
 }
