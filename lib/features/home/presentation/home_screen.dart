@@ -38,7 +38,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   HomeCockpitSnapshot? _snapshot;
   bool _isLoading = true;
-  String? _error;
+  bool _loadFailed = false;
+  int _loadGeneration = 0;
+
+  // The local read may continue after the UI timeout; its result must never
+  // overwrite a more recent request or the last successful snapshot.
+  static const _readDeadline = Duration(seconds: 8);
 
   @override
   void initState() {
@@ -47,23 +52,25 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
+    final generation = ++_loadGeneration;
     setState(() {
       _isLoading = true;
-      _error = null;
+      _loadFailed = false;
     });
 
     try {
-      final snapshot = await _cockpitService.load();
-      if (!mounted) return;
+      final snapshot = await _cockpitService.load().timeout(_readDeadline);
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _snapshot = snapshot;
         _isLoading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _isLoading = false;
-        _error = 'home_error_unavailable'.tr();
+        _loadFailed = true;
       });
     }
   }
@@ -98,19 +105,26 @@ class _HomeScreenState extends State<HomeScreen> {
         title: 'home_cockpit_title'.tr(),
         subtitle: 'home_cockpit_subtitle'.tr(),
         children: [
-          if (_error != null) ...[
-            Text(
-              _error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+          if (_isLoading || _loadFailed) ...[
+            _CockpitStatusCard(
+              loading: _isLoading,
+              hasSnapshot: snapshot != null,
+              onRetry: _load,
             ),
-            const SizedBox(height: 12),
-          ],
-          if (_isLoading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 48),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (snapshot != null) ...[
+            const SizedBox(height: 16),
+            // Preserve only the last successful observations. Do not promise
+            // real-time readiness or absence of urgent actions while stale.
+            if (snapshot != null) ...[
+              _MetricsGrid(snapshot: snapshot, isStale: true),
+              const SizedBox(height: 16),
+            ],
+            ActionTile(
+              icon: Icons.menu_book_outlined,
+              title: 'home_offline_guides'.tr(),
+              subtitle: 'home_offline_guides_body'.tr(),
+              onTap: () => _push(const OfflineGuidesScreen()),
+            ),
+          ] else if (snapshot != null) ...[
             if (_isFirstRun(snapshot)) ...[
               _FirstRunCard(
                 onStart: () => _push(const GuidedOnboardingScreen()),
@@ -181,6 +195,70 @@ class _HomeScreenState extends State<HomeScreen> {
       HomeCockpitActionType.maintenance => Icons.build_circle_outlined,
       HomeCockpitActionType.trip => Icons.route_outlined,
     };
+  }
+}
+
+class _CockpitStatusCard extends StatelessWidget {
+  const _CockpitStatusCard({
+    required this.loading,
+    required this.hasSnapshot,
+    required this.onRetry,
+  });
+
+  final bool loading;
+  final bool hasSnapshot;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final message = loading
+        ? (hasSnapshot ? 'home_local_refreshing' : 'home_local_loading')
+        : 'home_error_unavailable';
+
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: PremiumCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              loading ? Icons.storage_outlined : Icons.info_outline,
+              color: loading ? scheme.primary : scheme.error,
+              size: 28,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              message.tr(),
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: scheme.onSurface,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            if (hasSnapshot) ...[
+              const SizedBox(height: 8),
+              Text(
+                'home_snapshot_stale'.tr(),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurface,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            if (loading)
+              const LinearProgressIndicator()
+            else
+              FilledButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh),
+                label: Text('retry'.tr()),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -292,9 +370,10 @@ class _ReadinessCard extends StatelessWidget {
 }
 
 class _MetricsGrid extends StatelessWidget {
-  const _MetricsGrid({required this.snapshot});
+  const _MetricsGrid({required this.snapshot, this.isStale = false});
 
   final HomeCockpitSnapshot snapshot;
+  final bool isStale;
 
   @override
   Widget build(BuildContext context) {
@@ -332,19 +411,30 @@ class _MetricsGrid extends StatelessWidget {
         MetricTile(
           icon: Icons.folder_copy_outlined,
           label: 'home_documents'.tr(),
-          value: snapshot.documentCount == 0 ? '--' : 'home_alert_count'.tr(namedArgs: {'count': documentAlerts.toString()}),
-          detail: snapshot.documentCount == 0
-              ? 'home_documents_empty'.tr()
-              : 'home_documents_stored'.tr(namedArgs: {'count': snapshot.documentCount.toString()}),
+          value: isStale || snapshot.documentCount == 0
+              ? '--'
+              : 'home_alert_count'.tr(
+                  namedArgs: {'count': documentAlerts.toString()},
+                ),
+          detail: isStale
+              ? 'home_alerts_unknown'.tr()
+              : snapshot.documentCount == 0
+                  ? 'home_documents_empty'.tr()
+                  : 'home_documents_stored'.tr(namedArgs: {'count': snapshot.documentCount.toString()}),
         ),
         MetricTile(
           icon: Icons.build_circle_outlined,
           label: 'home_maintenance'.tr(),
-          value:
-              snapshot.maintenanceCount == 0 ? '--' : 'home_alert_count'.tr(namedArgs: {'count': maintenanceAlerts.toString()}),
-          detail: snapshot.maintenanceCount == 0
-              ? 'home_maintenance_empty'.tr()
-              : 'home_maintenance_records'.tr(namedArgs: {'count': snapshot.maintenanceCount.toString()}),
+          value: isStale || snapshot.maintenanceCount == 0
+              ? '--'
+              : 'home_alert_count'.tr(
+                  namedArgs: {'count': maintenanceAlerts.toString()},
+                ),
+          detail: isStale
+              ? 'home_alerts_unknown'.tr()
+              : snapshot.maintenanceCount == 0
+                  ? 'home_maintenance_empty'.tr()
+                  : 'home_maintenance_records'.tr(namedArgs: {'count': snapshot.maintenanceCount.toString()}),
         ),
       ],
     );
