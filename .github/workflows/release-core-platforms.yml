@@ -96,12 +96,12 @@ jobs:
           test "$SIZE" -le "$MAX"
           printf '{"sourceSha":"%s","artifact":"%s","sha256":"%s","bytes":%s,"maxBytes":%s,"signingClass":"QA_ONLY","notificationIconPackaged":true}\n' \
             "$(git rev-parse HEAD)" "$APK" "$SHA" "$SIZE" "$MAX" > build/evidence/android-qa-release.json
-      - name: Upload QA APK and evidence
+      - name: Upload Android QA build evidence only (no APK)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
+          # Retain the source-bound artifact name for the existing contract.
           name: camperboss-qa-arm64-release-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
-            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
             build/evidence/android-qa-release.json
             build/evidence/android-resources.txt
           if-no-files-found: error
@@ -146,12 +146,12 @@ jobs:
           printf '{"sourceSha":"%s","webBytes":%s,"maxBytes":%s}\n' \
             "$(git rev-parse HEAD)" "$TOTAL" "$MAX" > build/evidence/web-size.json
           find build/web -maxdepth 2 -type f -print0 | xargs -0 du -h | sort -h | tail -20
-      - name: Upload Web candidate
+      - name: Upload Web build evidence only (no bundle)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
+          # Retain the source-bound artifact name for the existing contract.
           name: camperboss-web-release-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
-            build/web
             build/evidence/web-size.json
           if-no-files-found: error
           retention-days: 30
