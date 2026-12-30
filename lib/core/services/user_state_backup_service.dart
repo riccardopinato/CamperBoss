@@ -14,7 +14,7 @@ class UserStateMergeResult {
 
 class UserStateBackupService {
   UserStateBackupService({LocalKeyValueStore? store})
-      : _store = store ?? createLocalKeyValueStore();
+      : _store = store ?? createLocalKeyValueStore(verifyWrites: true);
 
   static const keys = <String>[
     'camperboss.onboardingProgress',

@@ -29,6 +29,10 @@ import 'package:camperboss/data/repositories/local_trip_repository.dart';
 import 'package:camperboss/data/repositories/local_vehicle_document_repository.dart';
 import 'package:camperboss/data/repositories/local_vehicle_profile_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+// Host failure for the locked plugin's real legacy cache, in tests only.
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 void main() {
   test('creates inspectable zip backup with manifest hashes and files',
@@ -873,6 +877,59 @@ void main() {
     expect(result.conflicts, greaterThanOrEqualTo(1));
   });
 
+  test('unconfirmed backup mutation and rollback retain recovery journal',
+      () async {
+    final temp = await Directory.systemTemp.createTemp(
+      'camperboss_user_state_failed_ack',
+    );
+    addTearDown(() => temp.delete(recursive: true));
+    const key = 'camperboss.guideFavorites';
+    final source = MemoryKeyValueStore();
+    await source.write(key, 'incoming-favorite');
+    final archive = await _serviceFrom(
+      _memoryState(),
+      userStateBackupService: UserStateBackupService(store: source),
+      recoveryDirectory: Directory('${temp.path}/source-recovery'),
+    ).createBackup(BackupOptions(outputDirectory: temp));
+
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final host = _BackupRejectingPreferenceHost({
+      'flutter.$key': 'safety-favorite',
+    });
+    SharedPreferencesStorePlatform.instance = host;
+    await SharedPreferences.getInstance();
+    addTearDown(() => SharedPreferences.setMockInitialValues({}));
+
+    final recovery = Directory('${temp.path}/target-recovery');
+    final targetUserState = UserStateBackupService();
+    final service = _serviceFrom(
+      _memoryState(),
+      userStateBackupService: targetUserState,
+      recoveryDirectory: recovery,
+    );
+    final journal = File(
+      '${recovery.path}/${DataBackupService.restoreJournalFileName}',
+    );
+
+    host.rejectFavorite = true;
+    await expectLater(
+      service.restoreBackup(archive.path, RestoreStrategy.replaceAll),
+      throwsA(isA<StateError>().having(
+        (error) => error.message,
+        'message',
+        contains('automatic rollback failed'),
+      )),
+    );
+    expect(journal.existsSync(), isTrue);
+    expect((await host.getAll())['flutter.$key'], 'safety-favorite');
+
+    host.rejectFavorite = false;
+    expect(await service.recoverInterruptedRestore(), isTrue);
+    expect(journal.existsSync(), isFalse);
+    expect((await targetUserState.capture())[key], 'safety-favorite');
+  });
+
   test('merge rejects vehicle-linked rows when source profile is absent',
       () async {
     final temp =
@@ -1696,3 +1753,18 @@ const _profile = VehicleProfile(
   fuelType: 'Diesel',
   mileage: 12000,
 );
+
+class _BackupRejectingPreferenceHost extends InMemorySharedPreferencesStore {
+  _BackupRejectingPreferenceHost(Map<String, Object> initial)
+      : super.withData(initial);
+
+  bool rejectFavorite = false;
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (rejectFavorite && key == 'flutter.camperboss.guideFavorites') {
+      return false;
+    }
+    return super.setValue(valueType, key, value);
+  }
+}
