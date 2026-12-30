@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:camperboss/core/services/document_services_models.dart';
 import 'package:camperboss/core/services/reminder_coordinator.dart';
 import 'package:camperboss/data/models/finance_models.dart';
@@ -65,6 +67,79 @@ class FakeFinanceRepository implements FinanceRepository {
   @override
   Future<void> saveTripBudget(TripBudget budget) async {
     this.budget = budget;
+  }
+}
+
+class DelayedBudgetFinanceRepository extends FakeFinanceRepository {
+  DelayedBudgetFinanceRepository()
+      : super(
+          expenses: [],
+          fuelEntries: [],
+          bookings: [],
+          budget: const TripBudget(
+            tripId: 1,
+            plannedAmountMinor: 11100,
+            currencyCode: 'EUR',
+          ),
+        );
+
+  final second = Completer<TripBudget?>();
+  final third = Completer<TripBudget?>();
+
+  @override
+  Future<TripBudget?> loadTripBudget(int tripId) {
+    if (tripId == 2) return second.future;
+    if (tripId == 3) return third.future;
+    return Future.value(budget);
+  }
+}
+
+class BudgetSaveRaceRepository extends FakeFinanceRepository {
+  BudgetSaveRaceRepository()
+      : super(
+          expenses: [
+            Expense(
+              id: 'expense-1',
+              scope: ExpenseScope.trip,
+              tripId: 1,
+              category: ExpenseCategory.food,
+              amountMinor: 100,
+              currencyCode: 'EUR',
+              occurredAt: DateTime(2026, 8, 1),
+              title: 'Expense fixture',
+            ),
+          ],
+          fuelEntries: [],
+          bookings: [],
+          budget: const TripBudget(
+            tripId: 1,
+            plannedAmountMinor: 11100,
+            currencyCode: 'EUR',
+          ),
+        );
+
+  final saveGate = Completer<void>();
+  final staleReload = Completer<TripBudget?>();
+  int budgetReads = 0;
+  bool saveStarted = false;
+
+  @override
+  Future<TripBudget?> loadTripBudget(int tripId) {
+    budgetReads++;
+    if (budgetReads == 2) return staleReload.future;
+    return Future.value(budget);
+  }
+
+  @override
+  Future<void> saveTripBudget(TripBudget budget) async {
+    saveStarted = true;
+    await saveGate.future;
+    this.budget = budget;
+  }
+
+  @override
+  Future<void> deleteExpense(String id) async {
+    expenses.removeWhere((expense) => expense.id == id);
   }
 }
 
@@ -269,5 +344,154 @@ void main() {
     expect(find.text('Add fuel'), findsOneWidget);
     expect(find.text('Add expense'), findsOneWidget);
     expect(find.text('Add booking'), findsOneWidget);
+  });
+
+  testWidgets('out-of-order trip details cannot edit another trip budget', (
+    tester,
+  ) async {
+    final finance = DelayedBudgetFinanceRepository();
+    await pumpLocalizedHome(
+      tester,
+      home: Scaffold(
+        body: FinanceScreen(
+          financeRepository: finance,
+          tripRepository: FakeTripRepository([
+            for (final id in [1, 2, 3])
+              TripPlan(
+                id: id,
+                title: 'Trip $id',
+                summary: '',
+                progress: 0,
+              ),
+          ]),
+          routePreviewRepository: FakeRoutePreviewRepository(null),
+          profileRepository: LocalVehicleProfileRepository(
+            store: FakeVehicleProfileStore(null),
+          ),
+          documentRepository: FakeDocumentRepository([]),
+          reminderService: FakeReminderService(),
+          initialTripId: 1,
+        ),
+      ),
+    );
+
+    final selector = find.byType(DropdownButton<int>);
+    final edit = find.widgetWithIcon(IconButton, Icons.savings_outlined);
+    expect(tester.widget<IconButton>(edit).onPressed, isNotNull);
+
+    // Drive the actual dropdown callback, allowing both repository requests
+    // to remain outstanding in a deterministic order.
+    tester.widget<DropdownButton<int>>(selector).onChanged!(2);
+    await tester.pump();
+    expect(tester.widget<IconButton>(edit).onPressed, isNull);
+
+    tester.widget<DropdownButton<int>>(selector).onChanged!(3);
+    await tester.pump();
+    finance.third.complete(const TripBudget(
+      tripId: 3,
+      plannedAmountMinor: 33300,
+      currencyCode: 'USD',
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(edit).onPressed, isNotNull);
+
+    // The earlier selection resolves late; only Trip 3's details may remain.
+    finance.second.complete(const TripBudget(
+      tripId: 2,
+      plannedAmountMinor: 22200,
+      currencyCode: 'GBP',
+    ));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(edit);
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+
+    final fields = find.byType(TextField);
+    expect(tester.widget<TextField>(fields.at(0)).controller!.text, '333.00');
+    expect(tester.widget<TextField>(fields.at(1)).controller!.text, 'USD');
+    Navigator.of(tester.element(fields.first)).pop();
+    await tester.pumpAndSettle();
+
+    // Capture the editor for Trip 3, then change selection before the next
+    // frame constructs its modal. Its initial value belongs to Trip 3.
+    final selectTrip = tester.widget<DropdownButton<int>>(selector).onChanged!;
+    final openBudget = tester.widget<IconButton>(edit).onPressed!;
+    openBudget();
+    selectTrip(2);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(fields.at(0)).controller!.text, '333.00');
+    expect(tester.widget<TextField>(fields.at(1)).controller!.text, 'USD');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('budget save refresh supersedes a pending full reload', (
+    tester,
+  ) async {
+    final finance = BudgetSaveRaceRepository();
+    await pumpLocalizedHome(
+      tester,
+      home: Scaffold(
+        body: FinanceScreen(
+          financeRepository: finance,
+          tripRepository: FakeTripRepository([
+            const TripPlan(id: 1, title: 'Trip 1', summary: '', progress: 0),
+          ]),
+          routePreviewRepository: FakeRoutePreviewRepository(null),
+          profileRepository: LocalVehicleProfileRepository(
+            store: FakeVehicleProfileStore(null),
+          ),
+          documentRepository: FakeDocumentRepository([]),
+          reminderService: FakeReminderService(),
+          initialTripId: 1,
+        ),
+      ),
+    );
+
+    final edit = find.widgetWithIcon(IconButton, Icons.savings_outlined);
+    final delete = find.widgetWithIcon(IconButton, Icons.delete_outline);
+    await tester.scrollUntilVisible(
+      delete,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    final deleteExpense = tester.widget<IconButton>(delete).onPressed!;
+    await tester.scrollUntilVisible(
+      edit,
+      -250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(edit);
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+
+    final amount = find.byType(TextField).first;
+    await tester.enterText(amount, '444.00');
+    final save = find.widgetWithText(FilledButton, 'Save');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(finance.saveStarted, isTrue);
+
+    // Delete starts a real full-screen reload while the budget write waits.
+    deleteExpense();
+    await tester.pump();
+    expect(finance.budgetReads, 2);
+
+    // Commit the new budget; the pending full reload holds an old result.
+    finance.saveGate.complete();
+    await tester.pump();
+    expect(finance.budgetReads, 3);
+
+    finance.staleReload.complete(const TripBudget(
+      tripId: 1,
+      plannedAmountMinor: 11100,
+      currencyCode: 'EUR',
+    ));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(edit);
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(amount).controller!.text, '444.00');
+    expect(tester.takeException(), isNull);
   });
 }
