@@ -84,6 +84,7 @@ class BackupInspection {
     required this.fileCount,
     required this.missingFiles,
     required this.errors,
+    this.archiveSha256,
   });
 
   final bool isValid;
@@ -92,6 +93,12 @@ class BackupInspection {
   final int fileCount;
   final List<String> missingFiles;
   final List<String> errors;
+  // Exact bytes used for this preview; valid user selections are bound to it.
+  final String? archiveSha256;
+}
+
+class BackupInputChangedException implements Exception {
+  const BackupInputChangedException();
 }
 
 class RestoreResult {
@@ -190,7 +197,11 @@ abstract interface class BackupCipher {
 abstract interface class BackupService {
   Future<BackupResult> createBackup(BackupOptions options);
   Future<BackupInspection> inspectBackup(String path);
-  Future<RestoreResult> restoreBackup(String path, RestoreStrategy strategy);
+  Future<RestoreResult> restoreBackup(
+    String path,
+    RestoreStrategy strategy, {
+    String? expectedArchiveSha256,
+  });
 }
 
 class DataBackupService implements BackupService {
@@ -451,6 +462,27 @@ class DataBackupService implements BackupService {
 
   @override
   Future<BackupInspection> inspectBackup(String path) async {
+    try {
+      return await _withSelectedSnapshot(path, (snapshot, digest) {
+        return _inspectSnapshot(snapshot.path, archiveSha256: digest);
+      });
+    } catch (error) {
+      // Selection/copy/read failures must not produce an actionable preview.
+      return BackupInspection(
+        isValid: false,
+        manifest: null,
+        recordCounts: const {},
+        fileCount: 0,
+        missingFiles: const [],
+        errors: [error is StateError ? error.message.toString() : 'Backup file is unreadable'],
+      );
+    }
+  }
+
+  Future<BackupInspection> _inspectSnapshot(
+    String path, {
+    String? archiveSha256,
+  }) async {
     final errors = <String>[];
     final archiveFile = File(path);
     if (!await archiveFile.exists()) {
@@ -598,15 +630,83 @@ class DataBackupService implements BackupService {
       fileCount: fileCount,
       missingFiles: missingFiles,
       errors: errors,
+      archiveSha256: errors.isEmpty && missingFiles.isEmpty ? archiveSha256 : null,
     );
   }
 
   @override
   Future<RestoreResult> restoreBackup(
     String path,
+    RestoreStrategy strategy, {
+    String? expectedArchiveSha256,
+  }) {
+    return _withSelectedSnapshot(path, (snapshot, digest) {
+      // A user-approved preview cannot authorize a different valid archive.
+      // Compare before any canonical read, safety backup or mutation.
+      if (expectedArchiveSha256 != null && digest != expectedArchiveSha256) {
+        throw const BackupInputChangedException();
+      }
+      return _restoreValidatedSnapshot(snapshot.path, strategy);
+    });
+  }
+
+  Future<T> _withSelectedSnapshot<T>(
+    String path,
+    Future<T> Function(File snapshot, String digest) action,
+  ) async {
+    // The chosen file may change while the automatic safety backup is built.
+    // Validate and restore only a unique copy in our private temporary area,
+    // never reopen the user's mutable selection after validation.
+    final parent = _recoveryDirectoryOverride ?? await getTemporaryDirectory();
+    await parent.create(recursive: true);
+    final stage = await parent.createTemp('camperboss_restore_input_');
+    try {
+      final snapshot = File(p.join(stage.path, 'selected.zip'));
+      await _snapshotRestoreInput(File(path), snapshot);
+      // Hash the closed private copy, i.e. the exact bytes that will be inspected.
+      final digest = (await sha256.bind(snapshot.openRead()).first).toString();
+      return await action(snapshot, digest);
+    } finally {
+      try {
+        await stage.delete(recursive: true);
+      } catch (_) {
+        // Only our temporary copy may remain. Cleanup must not affect the
+        // source file or turn an already committed restore into a failure.
+      }
+    }
+  }
+
+  Future<void> _snapshotRestoreInput(File source, File snapshot) async {
+    if (!await source.exists()) {
+      throw StateError('Backup file does not exist');
+    }
+    if (await source.length() > maxArchiveFileBytes) {
+      throw StateError('Backup exceeds the maximum supported archive size');
+    }
+
+    var copiedBytes = 0;
+    final sink = snapshot.openWrite();
+    try {
+      // Retain the same size bound even if the source grows after the
+      // initial length check. addStream handles bounded stream backpressure.
+      await sink.addStream(source.openRead().map((chunk) {
+        copiedBytes += chunk.length;
+        if (copiedBytes > maxArchiveFileBytes) {
+          throw StateError('Backup exceeds the maximum supported archive size');
+        }
+        return chunk;
+      }));
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+  }
+
+  Future<RestoreResult> _restoreValidatedSnapshot(
+    String path,
     RestoreStrategy strategy,
   ) async {
-    final inspection = await inspectBackup(path);
+    final inspection = await _inspectSnapshot(path);
     if (!inspection.isValid) {
       throw StateError('Backup is not valid: ${inspection.errors.join(', ')}');
     }
@@ -739,7 +839,9 @@ class DataBackupService implements BackupService {
       throw StateError('Restore recovery journal has no safety backup path');
     }
 
-    final inspection = await inspectBackup(safetyPath);
+    // The recovery journal points at our own app-private safety archive,
+    // not a mutable user selection or an interactive preview.
+    final inspection = await _inspectSnapshot(safetyPath);
     if (!inspection.isValid || inspection.manifest == null) {
       throw StateError(
         'Interrupted restore cannot recover from invalid safety backup: '
