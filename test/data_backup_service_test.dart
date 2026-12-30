@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:camperboss/core/services/data_backup_service.dart';
 import 'package:camperboss/core/services/data_integrity_service.dart';
 import 'package:camperboss/core/services/user_state_backup_service.dart';
@@ -317,6 +318,150 @@ void main() {
     expect(target.trips.map((item) => item.title), ['Restored']);
     expect(result.restoredRecords, greaterThan(0));
     expect(File(result.automaticBackupPath).existsSync(), isTrue);
+  });
+
+  test('restore consumes the validated selected snapshot even if original ZIP changes',
+      () async {
+    final temp = await Directory.systemTemp.createTemp('camperboss_restore_identity_');
+    addTearDown(() => temp.delete(recursive: true));
+    final recovery = Directory('${temp.path}/recovery')..createSync();
+    final privateDir = Directory('${temp.path}/private')..createSync();
+    final attachment = File('${temp.path}/invoice.pdf')
+      ..writeAsStringSync('validated bytes');
+
+    _MemoryState source(String title) => _memoryState(
+      trips: [TripPlan(id: 42, title: title, summary: 'Backup', progress: 1)],
+      documents: [
+        VehicleDocument(
+          id: 9,
+          category: 'invoice',
+          title: 'Invoice',
+          localFilePath: attachment.path,
+          mimeType: 'application/pdf',
+          ocrStatus: DocumentOcrStatus.notRequested,
+        ),
+      ],
+    );
+
+    final picked = await _serviceFrom(source('Validated')).createBackup(
+      BackupOptions(outputDirectory: temp),
+    );
+    await attachment.writeAsString('replacement bytes', flush: true);
+    final replacement = await _serviceFrom(source('Different archive')).createBackup(
+      BackupOptions(outputDirectory: temp),
+    );
+    final replacementBytes = await File(replacement.path).readAsBytes();
+    final target = _memoryState(
+      trips: const [TripPlan(id: 1, title: 'Local', summary: 'Old', progress: 0)],
+    );
+    var replaced = false;
+    final trips = _OnFirstTripListRepository(target, () async {
+      // The safety backup's first canonical read occurs after input
+      // validation and before restore decoding in the real service.
+      await File(picked.path).writeAsBytes(replacementBytes, flush: true);
+      replaced = true;
+    });
+
+    final service = _serviceFrom(target,
+      tripRepository: trips,
+      fileStorageService: _TestFileStorageService(privateDir),
+      recoveryDirectory: recovery,
+    );
+    final approved = await service.inspectBackup(picked.path);
+    expect(approved.isValid, isTrue);
+    expect(approved.archiveSha256, sha256.convert(await File(picked.path).readAsBytes()).toString());
+    final result = await service.restoreBackup(
+      picked.path, RestoreStrategy.replaceAll,
+      expectedArchiveSha256: approved.archiveSha256,
+    );
+
+    expect(replaced, isTrue);
+    expect(target.trips.single.title, 'Validated');
+    expect(File(target.documents.single.localFilePath).readAsStringSync(), 'validated bytes');
+    expect(File(picked.path).readAsBytesSync(), replacementBytes);
+    expect(File(result.automaticBackupPath).existsSync(), isTrue);
+    expect(recovery.listSync().whereType<Directory>(), isEmpty);
+  });
+
+  test('restore rejects a different valid ZIP selected after the preview',
+      () async {
+    final temp = await Directory.systemTemp.createTemp('camperboss_restore_preview_changed_');
+    addTearDown(() => temp.delete(recursive: true));
+    final recovery = Directory('${temp.path}/recovery')..createSync();
+    final selected = await _service(trips: const [
+      TripPlan(id: 1, title: 'Preview', summary: 'Old', progress: 0),
+    ]).createBackup(BackupOptions(outputDirectory: temp));
+    final changed = await _service(trips: const [
+      TripPlan(id: 2, title: 'Changed valid backup', summary: 'New', progress: 0),
+    ]).createBackup(BackupOptions(outputDirectory: temp));
+    final changedBytes = await File(changed.path).readAsBytes();
+
+    final target = _memoryState(trips: const [
+      TripPlan(id: 3, title: 'Do not mutate', summary: 'Local', progress: 0),
+    ]);
+    var canonicalRead = false;
+    final service = _serviceFrom(target,
+      tripRepository: _OnFirstTripListRepository(target, () async {
+        canonicalRead = true;
+      }),
+      recoveryDirectory: recovery,
+    );
+    final preview = await service.inspectBackup(selected.path);
+    expect(preview.isValid, isTrue);
+    final approved = preview.archiveSha256!;
+    expect(approved, sha256.convert(await File(selected.path).readAsBytes()).toString());
+    await File(selected.path).writeAsBytes(changedBytes, flush: true);
+
+    final newer = await service.inspectBackup(selected.path);
+    expect(newer.isValid, isTrue);
+    expect(newer.archiveSha256, isNot(approved));
+    await expectLater(
+      service.restoreBackup(
+        selected.path, RestoreStrategy.replaceAll, expectedArchiveSha256: approved,
+      ),
+      throwsA(isA<BackupInputChangedException>()),
+    );
+    expect(canonicalRead, isFalse);
+    expect(target.trips.single.title, 'Do not mutate');
+    expect(recovery.listSync(), isEmpty);
+    expect(File(selected.path).readAsBytesSync(), changedBytes);
+  });
+
+  test('restore rejects invalid or oversized input before safety backup or mutation',
+      () async {
+    final temp = await Directory.systemTemp.createTemp('camperboss_restore_input_bounds_');
+    addTearDown(() => temp.delete(recursive: true));
+    final recovery = Directory('${temp.path}/recovery')..createSync();
+    final corrupt = File('${temp.path}/corrupt.zip')..writeAsStringSync('not a zip');
+    final large = File('${temp.path}/oversized.zip');
+    final handle = large.openSync(mode: FileMode.write);
+    try {
+      handle.truncateSync(DataBackupService.maxArchiveFileBytes + 1);
+    } finally {
+      handle.closeSync();
+    }
+    final target = _memoryState(
+      trips: const [TripPlan(id: 1, title: 'Keep', summary: 'Local', progress: 0)],
+    );
+    var canonicalRead = false;
+    final service = _serviceFrom(target,
+      tripRepository: _OnFirstTripListRepository(target, () async {
+        canonicalRead = true;
+      }),
+      recoveryDirectory: recovery,
+    );
+
+    for (final path in ['${temp.path}/missing.zip', corrupt.path, large.path]) {
+      await expectLater(
+        service.restoreBackup(path, RestoreStrategy.replaceAll),
+        throwsA(isA<StateError>()),
+      );
+      expect(canonicalRead, isFalse);
+      expect(target.trips.single.title, 'Keep');
+      expect(recovery.listSync(), isEmpty);
+    }
+    expect(corrupt.readAsStringSync(), 'not a zip');
+    expect(large.lengthSync(), DataBackupService.maxArchiveFileBytes + 1);
   });
 
   test('restore materializes archived files instead of keeping stale source paths',
@@ -1393,6 +1538,22 @@ class _MemoryTripRepository implements TripRepository {
       state.trips[index] = trip;
     }
     return trip;
+  }
+}
+
+class _OnFirstTripListRepository extends _MemoryTripRepository {
+  _OnFirstTripListRepository(super.state, this.onFirstList);
+
+  final Future<void> Function() onFirstList;
+  bool _called = false;
+
+  @override
+  Future<List<TripPlan>> listTrips() async {
+    if (!_called) {
+      _called = true;
+      await onFirstList();
+    }
+    return super.listTrips();
   }
 }
 
