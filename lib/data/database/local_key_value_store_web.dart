@@ -2,7 +2,7 @@ import 'package:web/web.dart' as web;
 
 import 'local_key_value_store_base.dart';
 
-LocalKeyValueStore createLocalKeyValueStore() {
+LocalKeyValueStore createLocalKeyValueStore({bool verifyWrites = false}) {
   return BrowserLocalKeyValueStore();
 }
 
