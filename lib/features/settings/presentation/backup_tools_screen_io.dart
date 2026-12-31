@@ -109,7 +109,9 @@ class _BackupToolsScreenState extends State<BackupToolsScreen> {
 
   Future<void> _restore(RestoreStrategy strategy) async {
     final path = _selectedPath;
-    if (path == null || _inspection?.isValid != true) return;
+    final inspection = _inspection;
+    final approvedHash = inspection?.archiveSha256;
+    if (path == null || inspection?.isValid != true || approvedHash == null) return;
 
     if (strategy == RestoreStrategy.replaceAll) {
       final confirmed = await showDialog<bool>(
@@ -134,7 +136,9 @@ class _BackupToolsScreenState extends State<BackupToolsScreen> {
     }
 
     await _run(() async {
-      final result = await _service.restoreBackup(path, strategy);
+      final result = await _service.restoreBackup(
+        path, strategy, expectedArchiveSha256: approvedHash,
+      );
       await AppSystemServices.instance.reminders.reconcile();
       await AppSystemServices.instance.search.ensureFresh(force: true);
       AppSystemServices.instance.lastIntegrityReport =
@@ -218,6 +222,15 @@ class _BackupToolsScreenState extends State<BackupToolsScreen> {
     } on BackupCancelledException {
       if (!mounted) return;
       setState(() => _status = 'backup_cancelled'.tr());
+    } on BackupInputChangedException {
+      if (!mounted) return;
+      setState(() {
+        // Do not display or reuse the now-stale approved preview. The
+        // existing Inspect action must be used to approve the new file.
+        _selectedPath = null;
+        _inspection = null;
+        _status = 'backup_failed_safe'.tr();
+      });
     } catch (_) {
       if (!mounted) return;
       setState(() {

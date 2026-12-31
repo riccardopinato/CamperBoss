@@ -70,6 +70,8 @@ class _FinanceScreenState extends State<FinanceScreen> {
   RouteResult? _route;
   int? _selectedTripId;
   bool _isLoading = true;
+  bool _tripDetailsReady = false;
+  int _tripDetailsRequest = 0;
   String? _error;
 
   TripPlan? get _selectedTrip {
@@ -88,8 +90,11 @@ class _FinanceScreenState extends State<FinanceScreen> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
+    final request = ++_tripDetailsRequest;
     setState(() {
       _isLoading = true;
+      _tripDetailsReady = false;
       _error = null;
     });
 
@@ -100,9 +105,11 @@ class _FinanceScreenState extends State<FinanceScreen> {
       final expenses = await _financeRepository.listExpenses();
       final fuelEntries = await _financeRepository.listFuelEntries();
       final bookings = await _financeRepository.listBookings();
-      final selectedTripId = widget.initialTripId ??
-          _selectedTripId ??
-          (trips.isEmpty ? null : trips.first.id);
+      final availableIds = trips.map((trip) => trip.id).whereType<int>();
+      final preferredId = _selectedTripId ?? widget.initialTripId;
+      final selectedTripId = availableIds.contains(preferredId)
+          ? preferredId
+          : (availableIds.isEmpty ? null : availableIds.first);
       final budget = selectedTripId == null
           ? null
           : await _financeRepository.loadTripBudget(selectedTripId);
@@ -110,7 +117,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
           ? null
           : await _routePreviewRepository.loadRouteForTrip(selectedTripId);
 
-      if (!mounted) return;
+      if (!mounted || request != _tripDetailsRequest) return;
       setState(() {
         _profile = profile;
         _trips = trips;
@@ -122,9 +129,10 @@ class _FinanceScreenState extends State<FinanceScreen> {
         _budget = budget;
         _route = route;
         _isLoading = false;
+        _tripDetailsReady = true;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || request != _tripDetailsRequest) return;
       setState(() {
         _isLoading = false;
         _error = 'finance_error_unavailable'.tr();
@@ -133,21 +141,31 @@ class _FinanceScreenState extends State<FinanceScreen> {
   }
 
   Future<void> _selectTrip(int? tripId) async {
-    setState(() => _selectedTripId = tripId);
-    if (tripId == null) {
-      setState(() {
-        _budget = null;
-        _route = null;
-      });
-      return;
-    }
-    final budget = await _financeRepository.loadTripBudget(tripId);
-    final route = await _routePreviewRepository.loadRouteForTrip(tripId);
-    if (!mounted) return;
+    if (!mounted || _isLoading) return;
+    if (tripId != null && !_trips.any((trip) => trip.id == tripId)) return;
+    final request = ++_tripDetailsRequest;
     setState(() {
-      _budget = budget;
-      _route = route;
+      _selectedTripId = tripId;
+      _budget = null;
+      _route = null;
+      _tripDetailsReady = tripId == null;
+      _error = null;
     });
+    if (tripId == null) return;
+
+    try {
+      final budget = await _financeRepository.loadTripBudget(tripId);
+      final route = await _routePreviewRepository.loadRouteForTrip(tripId);
+      if (!mounted || request != _tripDetailsRequest) return;
+      setState(() {
+        _budget = budget;
+        _route = route;
+        _tripDetailsReady = true;
+      });
+    } catch (_) {
+      if (!mounted || request != _tripDetailsRequest) return;
+      setState(() => _error = 'finance_error_unavailable'.tr());
+    }
   }
 
   Future<void> _saveExpense([Expense? expense]) async {
@@ -215,20 +233,33 @@ class _FinanceScreenState extends State<FinanceScreen> {
   Future<void> _saveBudget() async {
     final trip = _selectedTrip;
     final id = trip?.id;
-    if (id == null) return;
+    if (id == null || !_tripDetailsReady) return;
+    final initialBudget = _budget;
+    if (initialBudget != null && initialBudget.tripId != id) {
+      setState(() => _error = 'finance_error_unavailable'.tr());
+      return;
+    }
     final budget = await showModalBottomSheet<TripBudget>(
       context: context,
       isScrollControlled: true,
       builder: (context) => _BudgetEditor(
         tripId: id,
-        budget: _budget,
+        budget: initialBudget,
       ),
     );
     if (budget == null) return;
 
     try {
       await _financeRepository.saveTripBudget(budget);
-      await _selectTrip(id);
+      if (mounted && _selectedTripId == id) {
+        if (_isLoading) {
+          // A full reload may already have read the previous budget.
+          // Start a newer owned reload instead of dropping the save refresh.
+          await _load();
+        } else {
+          await _selectTrip(id);
+        }
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() => _error = 'finance_error_budget_save'.tr());
@@ -294,7 +325,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
     final tripBookings =
         _bookings.where((booking) => booking.tripId == trip?.id).toList();
     final fuelStats = _summaryService.buildFuelStats(vehicleFuel);
-    final budgetSummary = trip == null
+    final budgetSummary = trip == null || !_tripDetailsReady
         ? null
         : _summaryService.buildTripBudgetSummary(
             trip: trip,
@@ -394,7 +425,9 @@ class _FinanceScreenState extends State<FinanceScreen> {
                   const SizedBox(width: 12),
                   IconButton.filled(
                     tooltip: 'finance_edit_budget'.tr(),
-                    onPressed: trip?.id == null ? null : _saveBudget,
+                    onPressed: trip?.id == null || !_tripDetailsReady
+                        ? null
+                        : _saveBudget,
                     icon: const Icon(Icons.savings_outlined),
                   ),
                 ],
