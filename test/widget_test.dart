@@ -1,7 +1,5 @@
-import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:camperboss/core/services/home_cockpit_service.dart';
 import 'package:camperboss/core/services/weather_service.dart';
@@ -9,6 +7,8 @@ import 'package:camperboss/data/models/trip_plan.dart';
 import 'package:camperboss/features/trip/presentation/trip_planner_screen.dart';
 import 'package:camperboss/shared/widgets/action_tile.dart';
 import 'package:camperboss/features/home/presentation/home_screen.dart';
+
+import 'test_localization.dart';
 
 class _RecordingNavigatorObserver extends NavigatorObserver {
   Route<dynamic>? latestPush;
@@ -68,37 +68,14 @@ class FakeWeatherService extends WeatherService {
 }
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-
-  setUpAll(() async {
-    SharedPreferences.setMockInitialValues({});
-    await EasyLocalization.ensureInitialized();
-  });
-
   testWidgets('CamperBoss opens the home dashboard', (tester) async {
-    await tester.pumpWidget(
-      EasyLocalization(
-        supportedLocales: const [Locale('en')],
-        path: 'assets/translations',
-        fallbackLocale: const Locale('en'),
-        startLocale: const Locale('en'),
-        child: Builder(
-          builder: (context) {
-            return MaterialApp(
-              locale: context.locale,
-              supportedLocales: context.supportedLocales,
-              localizationsDelegates: context.localizationDelegates,
-              home: HomeScreen(
-                weatherService: const FakeWeatherService(),
-                cockpitService: FakeHomeCockpitService(),
-              ),
-            );
-          },
-        ),
+    await pumpLocalizedHome(
+      tester,
+      home: HomeScreen(
+        weatherService: const FakeWeatherService(),
+        cockpitService: FakeHomeCockpitService(),
       ),
     );
-
-    await tester.pumpAndSettle();
 
     expect(find.text('Camper cockpit'), findsOneWidget);
     expect(find.text('Guided setup'), findsWidgets);
@@ -110,50 +87,45 @@ void main() {
     testWidgets('trip-only cockpit routes by persisted id ($tripId)',
         (tester) async {
       final observer = _RecordingNavigatorObserver();
-      await tester.pumpWidget(
-        EasyLocalization(
-          supportedLocales: const [Locale('en')],
-          path: 'assets/translations',
-          fallbackLocale: const Locale('en'),
-          startLocale: const Locale('en'),
-          child: Builder(
-            builder: (context) => MaterialApp(
-              locale: context.locale,
-              supportedLocales: context.supportedLocales,
-              localizationsDelegates: context.localizationDelegates,
-              navigatorObservers: [observer],
-              home: HomeScreen(
-                weatherService: const FakeWeatherService(),
-                cockpitService: FakeHomeCockpitService(
-                  trip: TripPlan(
-                    id: tripId,
-                    title: 'Weekend on the road',
-                    summary: '',
-                    progress: 0,
-                    stageDetails: const [
-                      TripStage(name: 'Verona'),
-                      TripStage(name: 'Mantova'),
-                    ],
-                  ),
-                ),
-              ),
+      await pumpLocalizedHome(
+        tester,
+        home: HomeScreen(
+          weatherService: const FakeWeatherService(),
+          cockpitService: FakeHomeCockpitService(
+            trip: TripPlan(
+              id: tripId,
+              title: 'Weekend on the road',
+              summary: '',
+              progress: 0,
+              stageDetails: const [
+                TripStage(name: 'Verona'),
+                TripStage(name: 'Mantova'),
+              ],
             ),
           ),
         ),
+        navigatorObservers: [observer],
+      );
+
+      expect(find.text('Camper cockpit'), findsOneWidget);
+      expect(find.text('Boss Readiness'), findsOneWidget);
+      final card = find.widgetWithText(ActionTile, 'Weekend on the road');
+      await tester.scrollUntilVisible(
+        card,
+        180,
+        scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-
-      expect(find.text('Boss Readiness'), findsOneWidget);
       expect(find.text('Weekend on the road'), findsOneWidget);
       expect(find.text('2 stages saved locally'), findsOneWidget);
 
-      final card = find.widgetWithText(ActionTile, 'Weekend on the road');
       final tile = tester.widget<ActionTile>(card);
       if (tripId == null) {
         expect(tile.onTap, isNull);
       } else {
         final originalRoute = observer.latestPush;
         await tester.ensureVisible(card);
+        await tester.pumpAndSettle();
         await tester.tap(card);
         final pushed = observer.latestPush;
         expect(pushed, isNot(same(originalRoute)));
