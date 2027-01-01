@@ -30,6 +30,7 @@ class _FileAssetLoader extends AssetLoader {
 Future<void> pumpLocalizedHome(
   WidgetTester tester, {
   required Widget home,
+  List<NavigatorObserver> navigatorObservers = const [],
 }) async {
   await _ensureTestLocalization();
 
@@ -47,6 +48,7 @@ Future<void> pumpLocalizedHome(
             locale: context.locale,
             supportedLocales: context.supportedLocales,
             localizationsDelegates: context.localizationDelegates,
+            navigatorObservers: navigatorObservers,
             home: home,
           );
         },

@@ -91,6 +91,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final snapshot = _snapshot;
+    final trip = snapshot?.activeTrip;
+    final tripId = trip?.id;
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -125,6 +127,19 @@ class _HomeScreenState extends State<HomeScreen> {
             ] else ...[
               _ReadinessCard(snapshot: snapshot),
               const SizedBox(height: 16),
+              if (trip != null) ...[
+                ActionTile(
+                  icon: Icons.route_outlined,
+                  title: trip.title,
+                  subtitle: 'trip_stages_saved'.tr(namedArgs: {
+                    'count': trip.resolvedStages.length.toString(),
+                  }),
+                  onTap: tripId == null
+                      ? null
+                      : () => _push(TripPlannerScreen(initialTripId: tripId)),
+                ),
+                const SizedBox(height: 16),
+              ],
               _MetricsGrid(snapshot: snapshot),
               const SizedBox(height: 24),
               SelectedLocationWeatherCard(service: widget.weatherService),
@@ -170,7 +185,8 @@ class _HomeScreenState extends State<HomeScreen> {
     return snapshot.vehicle == null &&
         snapshot.checklistTotal == 0 &&
         snapshot.documentCount == 0 &&
-        snapshot.maintenanceCount == 0;
+        snapshot.maintenanceCount == 0 &&
+        snapshot.activeTrip == null;
   }
 
   IconData _iconFor(HomeCockpitActionType type) {

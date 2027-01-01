@@ -190,7 +190,8 @@ class HomeCockpitService {
         return aDate.compareTo(bDate);
       });
 
-    return upcoming.isNotEmpty ? upcoming.first : trips.first;
+    // Keep expired trips in the planner/history, not in preparation metrics.
+    return upcoming.isNotEmpty ? upcoming.first : null;
   }
 
   ({int? score, int coverage}) _calculateReadiness({
