@@ -1,0 +1,72 @@
+name: CamperBoss — screenshot-only actual Android QA
+on:
+  push:
+    branches: [ci/camperboss-screenshots-20270101]
+    paths:
+      - '.github/workflows/camperboss-screenshots.yml'
+      - 'tool/camperboss_screenshots.py'
+permissions:
+  contents: read
+concurrency:
+  group: camperboss-screenshot-only
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.repository == 'riccardopinato/CamperBoss' && github.event_name == 'push' && github.ref == 'refs/heads/ci/camperboss-screenshots-20270101'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Scope and deterministic checks
+        run: |
+          set -euo pipefail
+          python3 tool/camperboss_screenshots.py --scope
+          python3 tool/camperboss_screenshots.py --self-test
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.47.6'
+          cache: false
+      - name: Build ephemeral debug APK
+        run: |
+          set -euo pipefail
+          test ! -e android/key.properties
+          flutter pub get
+          git diff --exit-code -- pubspec.lock
+          flutter build apk --debug --target-platform android-x64
+          test -s build/app/outputs/flutter-apk/app-debug.apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Capture actual production UI offline on disposable emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          disable-animations: true
+          emulator-boot-timeout: 1200
+          script: python3 tool/camperboss_screenshots.py --capture
+      - name: Upload five original PNGs only
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: camperboss-store-it-${{ github.sha }}
+          path: |
+            build/camperboss-screenshots/01-cockpit.png
+            build/camperboss-screenshots/02-viaggi.png
+            build/camperboss-screenshots/03-camper.png
+            build/camperboss-screenshots/04-profilo.png
+            build/camperboss-screenshots/05-manutenzione.png
+          if-no-files-found: error
+          retention-days: 7
