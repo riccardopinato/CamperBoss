@@ -36,6 +36,69 @@ void main() {
     );
   });
 
+  test('expired trips do not supply current readiness coverage', () async {
+    final service = HomeCockpitService(
+      vehicleRepository: _VehicleRepo(null),
+      checklistRepository: _ChecklistRepo(const []),
+      documentRepository: _DocumentRepo(const []),
+      maintenanceRepository: _MaintenanceRepo(const []),
+      tripRepository: _TripRepo([
+        TripPlan(
+          title: 'Finished',
+          summary: '',
+          progress: 1,
+          endDate: DateTime(2026, 9, 27),
+          stages: const ['A', 'B'],
+        ),
+      ]),
+      clock: () => now,
+    );
+
+    final snapshot = await service.load();
+
+    expect(snapshot.activeTrip, isNull);
+    expect(snapshot.readinessCoverage, 0);
+    expect(snapshot.readinessScore, isNull);
+  });
+
+  test('an ongoing trip ending today outranks a future trip', () async {
+    final service = HomeCockpitService(
+      vehicleRepository: _VehicleRepo(null),
+      checklistRepository: _ChecklistRepo(const []),
+      documentRepository: _DocumentRepo(const []),
+      maintenanceRepository: _MaintenanceRepo(const []),
+      tripRepository: _TripRepo([
+        TripPlan(
+          title: 'Finished',
+          summary: '',
+          progress: 1,
+          startDate: DateTime(2026, 9, 1),
+          endDate: DateTime(2026, 9, 27),
+        ),
+        TripPlan(
+          title: 'Future',
+          summary: '',
+          progress: 0,
+          startDate: DateTime(2026, 9, 29),
+        ),
+        TripPlan(
+          title: 'Today',
+          summary: '',
+          progress: 0.5,
+          startDate: DateTime(2026, 9, 26),
+          endDate: DateTime(2026, 9, 28),
+        ),
+      ]),
+      clock: () => now,
+    );
+
+    final snapshot = await service.load();
+
+    expect(snapshot.activeTrip?.title, 'Today');
+    expect(snapshot.readinessCoverage, 10);
+    expect(snapshot.readinessScore, isNull);
+  });
+
   test('calculates readiness only from configured local signals', () async {
     final service = HomeCockpitService(
       vehicleRepository: _VehicleRepo(
