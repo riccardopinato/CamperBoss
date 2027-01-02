@@ -312,7 +312,7 @@
   "weather_loading": "Loading live weather...",
   "weather_summary": "{temperature} C, {condition}, wind {wind} km/h",
   "weather_details": "Feels {apparent} C - humidity {humidity}% - gusts {gusts} km/h",
-  "weather_live": "Live",
+  "weather_live": "Last retrieved data",
   "weather_waiting": "Waiting",
   "weather_no_location_title": "Choose a location for weather",
   "weather_no_location_body": "Select a destination on the map or use your current position. CamperBoss will never invent a default place.",

@@ -312,7 +312,7 @@
   "weather_loading": "Cargando tiempo en directo...",
   "weather_summary": "{temperature} C, {condition}, viento {wind} km/h",
   "weather_details": "Sensación {apparent} C - humedad {humidity}% - rachas {gusts} km/h",
-  "weather_live": "En directo",
+  "weather_live": "Últimos datos recibidos",
   "weather_waiting": "En espera",
   "weather_no_location_title": "Elige una ubicación para el tiempo",
   "weather_no_location_body": "Selecciona un destino en el mapa o usa tu posición actual. CamperBoss nunca inventará un lugar predeterminado.",

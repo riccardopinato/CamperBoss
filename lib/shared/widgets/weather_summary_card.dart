@@ -7,7 +7,7 @@ import '../../core/services/weather_service.dart';
 import '../../core/state/selected_location.dart';
 import 'premium_card.dart';
 
-class WeatherSummaryCard extends StatelessWidget {
+class WeatherSummaryCard extends StatefulWidget {
   const WeatherSummaryCard({
     required this.location,
     this.service = const WeatherService(),
@@ -18,15 +18,44 @@ class WeatherSummaryCard extends StatelessWidget {
   final WeatherService service;
 
   @override
+  State<WeatherSummaryCard> createState() => _WeatherSummaryCardState();
+}
+
+class _WeatherSummaryCardState extends State<WeatherSummaryCard> {
+  late Future<WeatherSnapshot> _weatherFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _weatherFuture = _fetchWeather();
+  }
+
+  @override
+  void didUpdateWidget(covariant WeatherSummaryCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.service, widget.service) ||
+        oldWidget.location.latitude != widget.location.latitude ||
+        oldWidget.location.longitude != widget.location.longitude ||
+        oldWidget.location.label.trim().isEmpty !=
+            widget.location.label.trim().isEmpty) {
+      _weatherFuture = _fetchWeather();
+    }
+  }
+
+  Future<WeatherSnapshot> _fetchWeather() =>
+      Future<WeatherSnapshot>.sync(() => widget.service.fetchCurrent(
+            latitude: widget.location.latitude,
+            longitude: widget.location.longitude,
+            location: widget.location.label,
+          ));
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
 
     return FutureBuilder<WeatherSnapshot>(
-      future: service.fetchCurrent(
-        latitude: location.latitude,
-        longitude: location.longitude,
-        location: location.label,
-      ),
+      key: ObjectKey(_weatherFuture),
+      future: _weatherFuture,
       builder: (context, snapshot) {
         final weather = snapshot.data;
         final hasLiveData =
@@ -50,7 +79,7 @@ class WeatherSummaryCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      location.label,
+                      widget.location.label,
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                             color: scheme.onPrimaryContainer,
                             fontWeight: FontWeight.w800,
@@ -88,16 +117,16 @@ class WeatherSummaryCard extends StatelessWidget {
                             ),
                       ),
                     ],
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      hasLiveData ? 'weather_live'.tr() : 'weather_waiting'.tr(),
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                            color: scheme.onPrimaryContainer,
+                            fontWeight: FontWeight.w900,
+                          ),
+                    ),
                   ],
                 ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Text(
-                hasLiveData ? 'weather_live'.tr() : 'weather_waiting'.tr(),
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      color: scheme.onPrimaryContainer,
-                      fontWeight: FontWeight.w900,
-                    ),
               ),
             ],
           ),

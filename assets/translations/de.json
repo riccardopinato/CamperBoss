@@ -312,7 +312,7 @@
   "weather_loading": "Live-Wetter wird geladen...",
   "weather_summary": "{temperature} C, {condition}, Wind {wind} km/h",
   "weather_details": "Gefühlt {apparent} C - Luftfeuchte {humidity}% - Böen {gusts} km/h",
-  "weather_live": "Live",
+  "weather_live": "Zuletzt abgerufene Daten",
   "weather_waiting": "Warten",
   "weather_no_location_title": "Ort für Wetter auswählen",
   "weather_no_location_body": "Wähle ein Ziel auf der Karte oder nutze deinen aktuellen Standort. CamperBoss erfindet keinen Standardort.",
