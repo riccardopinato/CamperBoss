@@ -39,6 +39,7 @@ class _HomeScreenState extends State<HomeScreen> {
   HomeCockpitSnapshot? _snapshot;
   bool _isLoading = true;
   String? _error;
+  int _weatherRefreshGeneration = 0;
 
   @override
   void initState() {
@@ -50,6 +51,7 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _isLoading = true;
       _error = null;
+      _weatherRefreshGeneration++;
     });
 
     try {
@@ -142,7 +144,10 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
               _MetricsGrid(snapshot: snapshot),
               const SizedBox(height: 24),
-              SelectedLocationWeatherCard(service: widget.weatherService),
+              SelectedLocationWeatherCard(
+                key: ValueKey(_weatherRefreshGeneration),
+                service: widget.weatherService,
+              ),
               const SizedBox(height: 24),
               SectionHeader(title: 'home_needs_attention'.tr()),
               const SizedBox(height: 12),
