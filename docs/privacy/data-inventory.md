@@ -6,7 +6,7 @@ Snapshot: 2026-10-05
 | --- | --- | --- | --- | --- |
 | Vehicle profile | camper-aware planning | yes | dimensions may be sent for routing | approved routing proxy/provider only when user calculates route |
 | Trips/stages | trip planning | yes | geocoded stage text; route coordinates | Open-Meteo geocoding or configured commercial endpoint; routing proxy |
-| Current/selected location | map/weather | selected state | yes when live weather/geocoding is requested | configured weather/geocoding provider |
+| Current/selected location | map/weather | selected state | selected coordinates sent automatically for live weather when the weather card is built or refreshed, if a weather endpoint is available (including the default in non-commercial builds); online map requests may reveal the viewed region | available weather provider; current online map provider/CDN |
 | Journal/checklists | local organization | yes | no by default | none |
 | Expenses/fuel/bookings | finance | yes | no by default | none |
 | Vehicle documents/PDF/images | private archive | yes, app-private | no by CamperBoss | ML Kit processing remains on-device |

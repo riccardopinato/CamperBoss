@@ -803,7 +803,7 @@
   "privacy_local_title": "Archiviazione local-first",
   "privacy_local_body": "Viaggi, diario, finanze, dati del mezzo, documenti, ricordi e ricerca restano locali per impostazione predefinita. Il backup OS Android è disattivato per i dati privati dell'app.",
   "privacy_network_title": "Richieste di rete",
-  "privacy_network_body": "Posizione o testo di ricerca vengono inviati solo quando richiedi meteo, geocoding, routing o mappe online. In produzione il routing usa un boundary server-side, quindi le credenziali del provider non sono incorporate nell'app.",
+  "privacy_network_body": "Le mappe online possono inviare l’area visualizzata, la geocodifica invia il testo cercato e il calcolo del percorso invia le coordinate e i vincoli pertinenti del veicolo. Se è stata selezionata una posizione, l’app richiede automaticamente i dati meteo in tempo reale con le sue coordinate quando la scheda meteo viene costruita o aggiornata, se è disponibile un endpoint meteo (anche quello predefinito nelle versioni non commerciali). In produzione, quando attivo, il routing usa un collegamento lato server senza incorporare nell’app le credenziali del provider.",
   "privacy_documents_title": "Documenti e OCR",
   "privacy_documents_body": "Documenti del mezzo e risultati OCR restano nell'area privata dell'app. CamperBoss non carica i contenuti dei documenti per eseguire l'OCR.",
   "privacy_account_title": "Account e cloud",
